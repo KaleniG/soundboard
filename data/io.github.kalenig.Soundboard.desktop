@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Soundboard
+GenericName=Soundboard
+Comment=Play sounds into your microphone for voice chat
+Exec=soundboard
+Icon=io.github.kalenig.Soundboard
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=sound;board;soundpad;meme;microphone;discord;vesktop;
+StartupNotify=true

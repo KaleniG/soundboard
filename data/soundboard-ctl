@@ -1,0 +1,10 @@
+#!/bin/sh
+# Called by the GNOME shortcuts Soundboard sets up. Talks to the running app
+# over D-Bus (starting it in the background first if needed).
+app=io.github.kalenig.Soundboard
+case "$1" in
+  play) [ -n "$2" ] && exec @gapplication@ action "$app" play "'$(printf %s "$2" | tr -cd 'a-zA-Z0-9_-')'" ;;
+  stop) exec @gapplication@ action "$app" stop-all ;;
+esac
+echo "usage: soundboard-ctl play <sound-id> | stop" >&2
+exit 2
