@@ -61,7 +61,7 @@ python3Packages.buildPythonApplication {
   postInstall = ''
     install -Dm644 data/io.github.kalenig.Soundboard.desktop -t $out/share/applications
     install -Dm644 data/icons/io.github.kalenig.Soundboard.svg -t $out/share/icons/hicolor/scalable/apps
-    install -Dm644 data/icons/io.github.kalenig.Soundboard-symbolic.svg -t $out/share/icons/hicolor/symbolic/apps
+    install -Dm644 data/icons/io.github.kalenig.Soundboard{,-live}-symbolic.svg -t $out/share/icons/hicolor/symbolic/apps
     install -Dm644 data/io.github.kalenig.Soundboard.service -t $out/share/dbus-1/services
     substituteInPlace $out/share/dbus-1/services/io.github.kalenig.Soundboard.service --replace-fail @out@ $out
     install -Dm644 extension/metadata.json extension/extension.js -t $out/share/gnome-shell/extensions/${extensionUuid}

@@ -319,6 +319,13 @@ class PreferencesDialog(Adw.PreferencesDialog):
                               active=s.get("autostart"))
         login.connect("notify::active", lambda r, _p: s.set("autostart", r.get_active()))
         background.add(login)
+        tray_modes = ("always", "active")
+        tray = Adw.ComboRow(title="Top Bar Icon",
+                            model=Gtk.StringList.new(["While Running", "Only While in Use"]),
+                            subtitle="In use: a sound is playing or your voice is live",
+                            selected=tray_modes.index(s.get("tray")) if s.get("tray") in tray_modes else 0)
+        tray.connect("notify::selected", lambda r, _p: s.set("tray", tray_modes[r.get_selected()]))
+        background.add(tray)
         page.add(background)
 
         # ---- voice chat ---------------------------------------------------

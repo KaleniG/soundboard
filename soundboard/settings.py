@@ -19,6 +19,7 @@ DEFAULTS = {
     "overlap": True,          # several sounds at once
     "background": True,       # keep running (and shortcuts working) when closed
     "autostart": True,        # your voice only reaches the Soundboard Microphone while we run
+    "tray": "always",         # top bar icon: "always" (while we run) or "active" (only while in use)
     "stop_shortcut": "",
     "tab": "sounds",          # last open tab: "sounds" or "voice"
     # ---- voice ----

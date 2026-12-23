@@ -40,6 +40,10 @@ it follows your accent colour, light/dark style and text scaling.
 - Hear the sounds yourself (toggle) with separate volumes for you and for the mic
 - Play sounds together or one at a time
 - Runs in the background; optional start at login
+- A **top bar icon** while Soundboard runs, which changes while a sound plays or
+  your voice is live. Its menu stops the sounds, opens the window or quits.
+  Preferences can limit it to only while in use. GNOME needs the
+  [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)
 - Plays almost anything thanks to GStreamer: MP3, OGG, Opus, FLAC, WAV, M4A/AAC, WMA…
 
 Sounds live in `~/Music/Soundboard` by default (changeable in Preferences).

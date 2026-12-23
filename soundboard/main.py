@@ -14,6 +14,7 @@ from .library import Library  # noqa: E402
 from .osd import Osd  # noqa: E402
 from .player import Player  # noqa: E402
 from .settings import Settings, apply_autostart  # noqa: E402
+from .tray import Tray  # noqa: E402
 from .voice import MODES_BY_ID, VoiceEngine  # noqa: E402
 from .window import Window  # noqa: E402
 
@@ -71,6 +72,8 @@ class Application(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self._background_hold = False
+        self.tray = None
+        self._tray_source = 0
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -125,6 +128,16 @@ class Application(Adw.Application):
         self.library.connect("changed", lambda *_: self.keybindings.sync())
         self.settings.connect("changed", self._on_setting)
 
+        try:
+            self.tray = Tray(APP_ID, "Soundboard", self.activate)
+        except GLib.Error:
+            pass  # no session bus: no icon
+        for source, signal in ((self.player, "started"), (self.player, "stopped"),
+                               (self.voice, "state-changed"), (self.voice.graph, "changed"),
+                               (self.settings, "changed")):
+            source.connect(signal, self._queue_tray)
+        self._sync_tray()
+
         self._update_background()
         self.keybindings.sync()
         apply_autostart(self.settings.get("autostart"))
@@ -172,6 +185,39 @@ class Application(Adw.Application):
         if self.voice.running != self._voice_hold:
             self._voice_hold = self.voice.running
             (self.hold if self._voice_hold else self.release)()
+
+    # ---- top bar icon ------------------------------------------------------
+    def _queue_tray(self, *_):
+        # restarting a sound or changing the voice mode stops and starts at once:
+        # wait until that is over, so the icon doesn't flicker
+        if self.tray and not self._tray_source:
+            self._tray_source = GLib.idle_add(self._sync_tray)
+
+    def _sync_tray(self):
+        self._tray_source = 0
+        if not self.tray:
+            return GLib.SOURCE_REMOVE
+        playing, voice = self.player.playing, self.voice
+        if voice.running and voice.graph.listeners:
+            status = f"Live: {voice.mode.name} Voice"
+        elif voice.running:
+            status = "Testing Your Voice"
+        elif playing:
+            status = "Playing Sounds"
+        else:
+            status = "Ready"
+        active = playing or voice.running
+        visible = active or self.settings.get("tray") != "active"
+        self.tray.set_state(APP_ID + ("-live-symbolic" if active else "-symbolic"),
+                            "Active" if visible else "Passive", status)
+        self.tray.set_menu([
+            (status, False, None),
+            None,
+            ("Stop All Sounds", playing, self.player.stop_all),
+            ("Open Soundboard", True, self.activate),
+            ("Quit", True, self.quit),
+        ])
+        return GLib.SOURCE_REMOVE
 
     # ---- shortcuts ---------------------------------------------------------
     SHORTCUT_SETTINGS = {
