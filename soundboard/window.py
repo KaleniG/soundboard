@@ -4,6 +4,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import APP_ID
 from .dialogs import ShortcutDialog, SoundDialog, ask_name, short_path
+from .settings import DEFAULTS
 from .voice import available_modes
 
 
@@ -345,6 +346,12 @@ class Window(Adw.ApplicationWindow):
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
         view.add_top_bar(self.search_bar)
+        # the headphones button alone doesn't show that the volume behind it is 0
+        self.muted_banner = Adw.Banner(title="You won’t hear sounds: Your Volume is at 0",
+                                       button_label="Turn Up")
+        self.muted_banner.connect("button-clicked", lambda *_: self.settings.set(
+            "monitor_volume", DEFAULTS["monitor_volume"]))
+        view.add_top_bar(self.muted_banner)
         self.set_content(view)
 
         self.view_stack.set_visible_child_name(
@@ -404,7 +411,13 @@ class Window(Adw.ApplicationWindow):
             self.search_bar.set_search_mode(False)
         # typing only starts a search on the Sounds tab
         self.search_bar.set_key_capture_widget(self if sounds else None)
+        self._update_muted_banner()
         self.settings.set("tab", "sounds" if sounds else "voice")
+
+    def _update_muted_banner(self):
+        self.muted_banner.set_revealed(
+            self.view_stack.get_visible_child_name() == "sounds"
+            and self.settings.get("hear_sounds") and self.settings.get("monitor_volume") <= 0)
 
     def rebuild(self):
         self.add_button.set_tooltip_text(f"Add Sounds to {short_path(self.library.root)}")
@@ -604,6 +617,9 @@ class Window(Adw.ApplicationWindow):
     def _on_setting(self, _settings, key):
         if key == "hear_sounds":
             self.hear_button.set_active(self.settings.get(key))
+            self._update_muted_banner()
+        elif key == "monitor_volume":
+            self._update_muted_banner()
         elif key == "background":
             self.set_hide_on_close(self.settings.get(key))
 
