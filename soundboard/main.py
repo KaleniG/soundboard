@@ -61,14 +61,6 @@ flowbox.sound-grid > flowboxchild {
 .folder-section:drop(active) {
   border-radius: 14px;
 }
-.voice-tile {
-  min-height: 72px;
-  min-width: 112px;
-  padding: 10px 12px;
-}
-.voice-emoji {
-  font-size: 22px;
-}
 .voice-bar {
   padding: 6px 4px;
 }
@@ -115,6 +107,12 @@ class Application(Adw.Application):
             self.add_action(action)
             if accels:
                 self.set_accels_for_action(f"app.{name}", accels)
+        # "Start at Login" in the main menu, the same setting as in Preferences
+        self.autostart_action = Gio.SimpleAction.new_stateful(
+            "autostart", None, GLib.Variant.new_boolean(self.settings.get("autostart")))
+        self.autostart_action.connect("change-state",
+                                      lambda _a, value: self.settings.set("autostart", value.get_boolean()))
+        self.add_action(self.autostart_action)
         self.set_accels_for_action("win.add-sounds", ["<Control>o"])
         self.set_accels_for_action("win.new-folder", ["<Control><Shift>n"])
         self.set_accels_for_action("window.close", ["<Control>w"])
@@ -156,9 +154,10 @@ class Application(Adw.Application):
             self.keybindings.sync()
         elif key == "autostart":
             apply_autostart(self.settings.get(key))
+            self.autostart_action.set_state(GLib.Variant.new_boolean(self.settings.get(key)))
         elif key == "voice_mode":
             mode = self.voice.mode
-            self.show_osd(f"{mode.emoji}  {mode.name}")
+            self.show_osd(mode.name)
         elif key == "noise_reduction":
             on = self.settings.get(key)
             self.show_osd("Noise Reduction " + ("On" if on else "Off"),

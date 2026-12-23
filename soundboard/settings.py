@@ -20,6 +20,7 @@ DEFAULTS = {
     "background": True,       # keep running (and shortcuts working) when closed
     "autostart": True,        # your voice only reaches the Soundboard Microphone while we run
     "stop_shortcut": "",
+    "tab": "sounds",          # last open tab: "sounds" or "voice"
     # ---- voice ----
     "voice_enabled": True,    # send your microphone into the Soundboard Microphone
     "voice_input": "",        # PipeWire source name; empty: the default input

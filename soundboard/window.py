@@ -112,35 +112,39 @@ class FolderSection(Gtk.Box):
         return visible
 
 
-class VoiceTile(Gtk.Overlay):
-    def __init__(self, section, mode, shortcut):
-        super().__init__(css_classes=["sound-tile-box"])
-        self.mode = mode
-        self.button = Gtk.Button(css_classes=["card", "sound-tile", "voice-tile"],
-                                 tooltip_text=mode.description)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
-        box.append(Gtk.Label(label=mode.emoji, css_classes=["voice-emoji"]))
-        box.append(Gtk.Label(label=mode.name, ellipsize=Pango.EllipsizeMode.END, max_width_chars=12,
-                             css_classes=["heading"]))
-        if shortcut:
-            box.append(Adw.ShortcutLabel(accelerator=shortcut, halign=Gtk.Align.CENTER,
-                                         css_classes=["tile-shortcut"]))
-        self.button.set_child(box)
-        self.button.connect("clicked", lambda *_: section.app.voice.set_mode(mode.id))
-        self.set_child(self.button)
+class VoiceRow(Adw.ActionRow):
+    """One voice mode in the list: a radio button, its name and description, its shortcut and a menu."""
 
+    def __init__(self, section, mode, shortcut, group):
+        super().__init__(title=mode.name, subtitle=mode.description)
+        self.mode = mode
+        self.voice = section.app.voice
+
+        self.check = Gtk.CheckButton(valign=Gtk.Align.CENTER, group=group)
+        self.check.connect("toggled", self._on_toggled)
+        self.add_prefix(self.check)
+        self.set_activatable_widget(self.check)
+
+        if shortcut:
+            self.add_suffix(Adw.ShortcutLabel(accelerator=shortcut, valign=Gtk.Align.CENTER,
+                                              css_classes=["dim-label"]))
         menu = Gio.Menu()
         menu.append("Set Shortcut…", f"win.shortcut-voice::{mode.id}")
         self.menu_button = Gtk.MenuButton(icon_name="view-more-symbolic", menu_model=menu,
-                                          halign=Gtk.Align.END, valign=Gtk.Align.START,
-                                          tooltip_text="More", css_classes=["flat", "circular", "tile-menu"])
-        self.add_overlay(self.menu_button)
+                                          valign=Gtk.Align.CENTER, tooltip_text="More",
+                                          css_classes=["flat"])
+        self.add_suffix(self.menu_button)
         right_click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
         right_click.connect("pressed", lambda *_: self.menu_button.popup())
-        self.button.add_controller(right_click)
+        self.add_controller(right_click)
+
+    def _on_toggled(self, check):
+        if check.get_active() and self.voice.mode.id != self.mode.id:
+            self.voice.set_mode(self.mode.id)
 
     def set_active(self, active):
-        (self.button.add_css_class if active else self.button.remove_css_class)("playing")
+        if active:
+            self.check.set_active(True)  # the radio group unchecks the others
 
 
 class VoiceSection(Gtk.Box):
@@ -150,11 +154,11 @@ class VoiceSection(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         self.app = app
         self.settings, self.voice = app.settings, app.voice
-        self.tiles = {}
+        self.rows = {}
 
         header = Gtk.Box(spacing=8, css_classes=["voice-bar"])
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
-        titles.append(Gtk.Label(label="Voice", xalign=0, css_classes=["title-4"]))
+        titles.append(Gtk.Label(label="Microphone", xalign=0, css_classes=["title-4"]))
         self.status = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label", "caption"])
         titles.append(self.status)
         header.append(titles)
@@ -180,11 +184,10 @@ class VoiceSection(Gtk.Box):
         header.append(self.enabled)
         self.append(header)
 
-        self.flow = Gtk.FlowBox(homogeneous=True, selection_mode=Gtk.SelectionMode.NONE,
-                                min_children_per_line=3, max_children_per_line=12,
-                                column_spacing=10, row_spacing=10, valign=Gtk.Align.START,
-                                css_classes=["sound-grid"])
-        self.append(self.flow)
+        self.append(Gtk.Label(label="Voice Mode", xalign=0, margin_top=12, css_classes=["heading"]))
+        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.START,
+                                css_classes=["boxed-list"])
+        self.append(self.list)
         self.rebuild()
 
         self._handlers = [
@@ -195,15 +198,15 @@ class VoiceSection(Gtk.Box):
         self.connect("destroy", self._on_destroy)
 
     def rebuild(self):
-        while child := self.flow.get_first_child():
-            self.flow.remove(child)
+        self.list.remove_all()
         shortcuts = self.settings.get("voice_shortcuts")
-        self.tiles = {}
+        self.rows = {}
+        group = None
         for mode in available_modes():
-            tile = VoiceTile(self, mode, shortcuts.get(mode.id))
-            self.tiles[mode.id] = tile
-            self.flow.append(tile)
-            tile.get_parent().set_focusable(False)
+            row = VoiceRow(self, mode, shortcuts.get(mode.id), group)
+            group = group or row.check
+            self.rows[mode.id] = row
+            self.list.append(row)
         self.refresh()
 
     def refresh(self):
@@ -214,8 +217,8 @@ class VoiceSection(Gtk.Box):
         self.noise.set_visible(voice.noise_available)
         self.test.set_active(voice.testing)
         self.test.set_sensitive(enabled)
-        for mode_id, tile in self.tiles.items():
-            tile.set_active(mode_id == voice.mode.id)
+        if row := self.rows.get(voice.mode.id):
+            row.set_active(True)
 
         if not enabled:
             text = "Off: your microphone isn’t sent, only the sounds"
@@ -258,26 +261,39 @@ class Window(Adw.ApplicationWindow):
         self.sections = []
         self._tick_source = 0
 
+        # ---- tabs ---------------------------------------------------------
+        # Sounds and Voice are separate tabs; the header only shows the buttons of the open one
+        self.view_stack = Adw.ViewStack(vhomogeneous=False)
+
         # ---- header -------------------------------------------------------
         header = Adw.HeaderBar()
-        self.title_widget = Adw.WindowTitle(title="Soundboard")
-        header.set_title_widget(self.title_widget)
-        header.pack_start(Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add Sounds",
-                                     action_name="win.add-sounds"))
-        header.pack_start(Gtk.Button(icon_name="folder-new-symbolic", tooltip_text="New Folder",
-                                     action_name="win.new-folder"))
+        header.set_title_widget(Adw.ViewSwitcher(stack=self.view_stack,
+                                                 policy=Adw.ViewSwitcherPolicy.WIDE))
+        self.add_button = Gtk.Button(icon_name="list-add-symbolic", tooltip_text="Add Sounds",
+                                     action_name="win.add-sounds")
+        header.pack_start(self.add_button)
+        self.folder_button = Gtk.Button(icon_name="folder-new-symbolic", tooltip_text="New Folder",
+                                        action_name="win.new-folder")
+        header.pack_start(self.folder_button)
 
-        menu = Gio.Menu()
-        top = Gio.Menu()
-        top.append("Open Sound Folder", "win.open-library")
-        menu.append_section(None, top)
-        bottom = Gio.Menu()
-        bottom.append("Preferences", "app.preferences")
-        bottom.append("About Soundboard", "app.about")
-        bottom.append("Quit", "app.quit")
-        menu.append_section(None, bottom)
-        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, primary=True,
-                                       tooltip_text="Main Menu"))
+        login_section = Gio.Menu()
+        login_section.append("Start at Login", "app.autostart")
+        app_section = Gio.Menu()
+        app_section.append("Preferences", "app.preferences")
+        app_section.append("About Soundboard", "app.about")
+        app_section.append("Quit", "app.quit")
+        self.voice_menu = Gio.Menu()
+        self.voice_menu.append_section(None, login_section)
+        self.voice_menu.append_section(None, app_section)
+        self.sounds_menu = Gio.Menu()
+        library_section = Gio.Menu()
+        library_section.append("Open Sound Folder", "win.open-library")
+        self.sounds_menu.append_section(None, library_section)
+        self.sounds_menu.append_section(None, login_section)
+        self.sounds_menu.append_section(None, app_section)
+        self.menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic", primary=True,
+                                          tooltip_text="Main Menu")
+        header.pack_end(self.menu_button)
         self.search_button = Gtk.ToggleButton(icon_name="system-search-symbolic", tooltip_text="Search")
         header.pack_end(self.search_button)
         self.hear_button = Gtk.ToggleButton(icon_name="audio-headphones-symbolic",
@@ -295,13 +311,11 @@ class Window(Adw.ApplicationWindow):
         self.search_entry.connect("search-changed", lambda *_: self._apply_filter())
         self.search_bar = Gtk.SearchBar(child=Adw.Clamp(maximum_size=420, child=self.search_entry))
         self.search_bar.connect_entry(self.search_entry)
-        self.search_bar.set_key_capture_widget(self)
         self.search_button.bind_property("active", self.search_bar, "search-mode-enabled",
                                          GObject.BindingFlags.BIDIRECTIONAL)
 
-        # ---- content ------------------------------------------------------
-        # the voice panel on top, then the sounds (or the empty / no-results page)
-        self.voice_section = VoiceSection(app)
+        # ---- sounds tab ---------------------------------------------------
+        # the sounds (or the empty / no-results page)
         self.sections_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=30)
 
         add_button = Gtk.Button(label="Add Sounds…", halign=Gtk.Align.CENTER,
@@ -318,20 +332,25 @@ class Window(Adw.ApplicationWindow):
         self.stack.add_named(self.empty_page, "empty")
         self.stack.add_named(self.no_results, "no-results")
 
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=30,
-                          margin_top=18, margin_bottom=30, margin_start=18, margin_end=18)
-        content.append(self.voice_section)
-        content.append(Gtk.Separator())
-        content.append(self.stack)
-        scrolled = Gtk.ScrolledWindow(child=Adw.Clamp(maximum_size=1100, child=content),
-                                      hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
-        scrolled.add_controller(_drop_target(lambda files: self.import_files(files, "")))
+        sounds_page = self._scrolled(self.stack)
+        sounds_page.add_controller(_drop_target(lambda files: self.import_files(files, "")))
+        self.view_stack.add_titled_with_icon(sounds_page, "sounds", "Sounds", APP_ID + "-symbolic")
 
-        self.toasts = Adw.ToastOverlay(child=scrolled)
+        # ---- voice tab ----------------------------------------------------
+        self.voice_section = VoiceSection(app)
+        self.view_stack.add_titled_with_icon(self._scrolled(self.voice_section), "voice", "Voice",
+                                             "audio-input-microphone-symbolic")
+
+        self.toasts = Adw.ToastOverlay(child=self.view_stack)
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
         view.add_top_bar(self.search_bar)
         self.set_content(view)
+
+        self.view_stack.set_visible_child_name(
+            "voice" if self.settings.get("tab") == "voice" else "sounds")
+        self.view_stack.connect("notify::visible-child-name", lambda *_: self._on_tab_changed())
+        self._on_tab_changed()
 
         # ---- actions ------------------------------------------------------
         for name, callback in (("add-sounds", self._add_sounds), ("new-folder", self._new_folder),
@@ -366,8 +385,29 @@ class Window(Adw.ApplicationWindow):
         self.rebuild()
 
     # ---- building -------------------------------------------------------
+    @staticmethod
+    def _scrolled(child):
+        child.set_margin_top(18)
+        child.set_margin_bottom(30)
+        child.set_margin_start(18)
+        child.set_margin_end(18)
+        return Gtk.ScrolledWindow(child=Adw.Clamp(maximum_size=1100, child=child),
+                                  hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+
+    def _on_tab_changed(self):
+        sounds = self.view_stack.get_visible_child_name() == "sounds"
+        for widget in (self.add_button, self.folder_button, self.search_button,
+                       self.hear_button, self.stop_button):
+            widget.set_visible(sounds)
+        self.menu_button.set_menu_model(self.sounds_menu if sounds else self.voice_menu)
+        if not sounds:
+            self.search_bar.set_search_mode(False)
+        # typing only starts a search on the Sounds tab
+        self.search_bar.set_key_capture_widget(self if sounds else None)
+        self.settings.set("tab", "sounds" if sounds else "voice")
+
     def rebuild(self):
-        self.title_widget.set_subtitle(short_path(self.library.root))
+        self.add_button.set_tooltip_text(f"Add Sounds to {short_path(self.library.root)}")
         while child := self.sections_box.get_first_child():
             self.sections_box.remove(child)
         self.tiles, self.sections = {}, []
@@ -536,15 +576,15 @@ class Window(Adw.ApplicationWindow):
         ShortcutDialog(self.app, clip.name, done).present(self)
 
     def _shortcut_voice(self, mode_id):
-        tile = self.voice_section.tiles.get(mode_id)
-        if not tile:
+        row = self.voice_section.rows.get(mode_id)
+        if not row:
             return
 
         def done(accel):
             if previous := self.app.set_voice_shortcut(mode_id, accel):
                 self.toast(f"Shortcut moved from “{previous}”")
 
-        ShortcutDialog(self.app, f"{tile.mode.name} Voice", done).present(self)
+        ShortcutDialog(self.app, f"{row.mode.name} Voice", done).present(self)
 
     def _on_voice_error(self, _voice, message):
         self.toast(f"Microphone problem: {message}")

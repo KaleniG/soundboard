@@ -45,7 +45,6 @@ MS = 1_000_000  # audioecho takes nanoseconds
 class Mode:
     id: str
     name: str
-    emoji: str
     description: str
     chain: str  # GStreamer elements between the mic and the output (mono F32 at 48 kHz)
     needs: tuple = field(default=())
@@ -54,40 +53,36 @@ class Mode:
     def available(self):
         return all(Gst.ElementFactory.find(e) for e in self.needs)
 
-    @property
-    def label(self):
-        return f"{self.emoji}  {self.name}"
-
 
 MODES = [
-    Mode("normal", "Normal", "🎙️", "Your own voice", "identity"),
-    Mode("reverb", "Reverb", "⛪", "Like singing in a big hall",
+    Mode("normal", "Normal", "Your own voice", "identity"),
+    Mode("reverb", "Reverb", "Like singing in a big hall",
          "freeverb room-size=0.82 damping=0.35 level=0.38 width=0.6 ! volume volume=1.3", ("freeverb",)),
-    Mode("deep", "Low Voice", "🐻", "A deeper voice",
+    Mode("deep", "Low Voice", "A deeper voice",
          "pitch pitch=0.78", ("pitch",)),
-    Mode("autotune", "Autotune", "🎵", "Snaps your voice to the notes, for singing",
+    Mode("autotune", "Autotune", "Snaps your voice to the notes, for singing",
          f"{AUTOTUNE} corr=1 fastmode=true filter=0.02 bias=0 "
          + " ".join(f"m{n:02d}=true" for n in range(12)), (AUTOTUNE,)),
-    Mode("chipmunk", "Chipmunk", "🐿️", "Tiny and squeaky",
+    Mode("chipmunk", "Chipmunk", "Tiny and squeaky",
          "pitch pitch=1.7", ("pitch",)),
-    Mode("robot", "Robot", "🤖", "Beep boop",
+    Mode("robot", "Robot", "Beep boop",
          f"{RINGMOD} frequency=60 modulation-depth=1.7 sine-level=1 "
          f"! audioecho max-delay={20 * MS} delay={9 * MS} intensity=0.5 feedback=0.55 ! volume volume=1.6", (RINGMOD,)),
-    Mode("demon", "Demon", "😈", "Deep, rough and echoing",
+    Mode("demon", "Demon", "Deep, rough and echoing",
          "pitch pitch=0.62 ! audioamplify amplification=3 clipping-method=clip "
          "! volume volume=0.5 ! freeverb room-size=0.55 damping=0.5 level=0.28", ("pitch", "freeverb")),
-    Mode("radio", "Radio", "📻", "Walkie-talkie over a bad line",
+    Mode("radio", "Radio", "Walkie-talkie over a bad line",
          "audiochebband mode=band-pass lower-frequency=380 upper-frequency=3000 poles=4 "
          "! audioamplify amplification=4 clipping-method=clip ! volume volume=0.45"),
-    Mode("cave", "Echo Cave", "🏔️", "Hello… hello… hello…",
+    Mode("cave", "Echo Cave", "Hello… hello… hello…",
          f"audioecho max-delay={400 * MS} delay={260 * MS} intensity=0.45 feedback=0.42 "
          "! freeverb room-size=0.9 damping=0.2 level=0.25", ("freeverb",)),
-    Mode("alien", "Alien", "👽", "Greetings, earthlings",
+    Mode("alien", "Alien", "Greetings, earthlings",
          f"pitch pitch=1.22 ! {RINGMOD} frequency=420 modulation-depth=0.8 sine-level=1 "
          f"! {FLANGER} delay-base=4 max-slowdown=3 lfo-frequency=2 feedback=0.6 ! volume volume=1.5", ("pitch", RINGMOD, FLANGER)),
-    Mode("arcade", "8-Bit", "👾", "Crunchy retro console",
+    Mode("arcade", "8-Bit", "Crunchy retro console",
          f"{DECIMATOR} bit-depth=5 sample-rate=8000 ! volume volume=1.2", (DECIMATOR,)),
-    Mode("underwater", "Underwater", "🫧", "Blub blub",
+    Mode("underwater", "Underwater", "Blub blub",
          f"audiocheblimit mode=low-pass cutoff=520 poles=4 "
          f"! {CHORUS} number-of-voices=3 delay-base=12 voice-separation=1.5 detune=5 lfo-frequency=3 "
          f"output-attenuation=-3 ! freeverb room-size=0.6 damping=0.8 level=0.45 ! volume volume=1.0",
