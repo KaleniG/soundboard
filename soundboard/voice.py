@@ -12,6 +12,7 @@ Changing the mode rebuilds the pipeline, which takes a few milliseconds.
 """
 
 import json
+import time
 from dataclasses import dataclass, field
 
 import gi
@@ -39,6 +40,9 @@ CHORUS = "ladspa-multivoice-chorus-1201-so-multivoicechorus"
 DECIMATOR = "ladspa-decimator-1202-so-decimator"
 AUTOTUNE = "gareus-org-oss-lv2-fat1"
 MS = 1_000_000  # audioecho takes nanoseconds
+
+RETRY_FIRST, RETRY_MAX = 3, 60  # seconds between tries when the microphone doesn't open
+STABLE = 10  # seconds it has to work before a problem counts as a new one
 
 
 @dataclass(frozen=True)
@@ -246,6 +250,9 @@ class VoiceEngine(GObject.Object):
         self._bus = None
         self._built_for = None
         self._retry_source = 0
+        self._failures = 0        # in a row
+        self._last_error = None
+        self._playing_since = None
         self.graph.connect("changed", lambda *_: self._update())
         settings.connect("changed", self._on_setting)
 
@@ -267,6 +274,7 @@ class VoiceEngine(GObject.Object):
     def set_testing(self, testing):
         if self.testing != testing:
             self.testing = testing
+            self._forget_failures()
             self._update()
 
     # ---- pipeline ----------------------------------------------------------
@@ -284,6 +292,8 @@ class VoiceEngine(GObject.Object):
 
     def _update(self):
         wanted = self._wanted()
+        if wanted is None:
+            self._forget_failures()
         if wanted == self._built_for and (wanted is None or self._pipeline):
             return
         self._stop()
@@ -314,7 +324,7 @@ class VoiceEngine(GObject.Object):
         try:
             pipeline = Gst.parse_launch(desc)
         except GLib.Error as e:
-            self.emit("error", e.message)
+            self._failed(e.message)
             return
 
         src = pipeline.get_by_name("src")
@@ -331,8 +341,7 @@ class VoiceEngine(GObject.Object):
         self._pipeline, self._bus, self._built_for = pipeline, bus, wanted
         if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             self._stop()
-            self.emit("error", "The microphone could not be opened.")
-            self._retry_later()
+            self._failed("The microphone could not be opened.")
 
     def _stop(self):
         if self._pipeline:
@@ -340,24 +349,43 @@ class VoiceEngine(GObject.Object):
             self._pipeline.set_state(Gst.State.NULL)
         self._pipeline = self._bus = None
         self._built_for = None
+        self._playing_since = None
 
     def _on_message(self, bus, message):
         if bus is not self._bus:
             return
         if message.type == Gst.MessageType.ERROR:
             err, _debug = message.parse_error()
+            if self._playing_since and time.monotonic() - self._playing_since > STABLE:
+                self._forget_failures()  # it worked until now: a new problem
             self._stop()
             self._set_running(False)
-            self.emit("error", err.message)
-            self._retry_later()
+            self._failed(err.message)
+        elif message.type == Gst.MessageType.STATE_CHANGED and message.src is self._pipeline:
+            if message.parse_state_changed()[1] == Gst.State.PLAYING:
+                self._playing_since = time.monotonic()
 
-    def _retry_later(self):
+    def _failed(self, text):
+        """Tries again later, waiting longer each time; the same problem is reported only once."""
+        self._failures += 1
+        if text != self._last_error:
+            self._last_error = text
+            self.emit("error", text)
         if not self._retry_source:
-            def retry():
-                self._retry_source = 0
-                self._update()
-                return GLib.SOURCE_REMOVE
-            self._retry_source = GLib.timeout_add_seconds(3, retry)
+            wait = min(RETRY_MAX, RETRY_FIRST * 2 ** min(self._failures - 1, 10))
+            self._retry_source = GLib.timeout_add_seconds(wait, self._retry)
+
+    def _retry(self):
+        self._retry_source = 0
+        self._update()
+        return GLib.SOURCE_REMOVE
+
+    def _forget_failures(self):
+        self._failures = 0
+        self._last_error = None
+        if self._retry_source:
+            GLib.source_remove(self._retry_source)
+            self._retry_source = 0
 
     def _set_running(self, running):
         if running != self.running:
@@ -376,4 +404,5 @@ class VoiceEngine(GObject.Object):
             if nr:
                 nr.set_property("vad-threshold", int(self.settings.get(key)))
         elif key in ("voice_enabled", "voice_mode", "noise_reduction", "voice_input"):
+            self._forget_failures()
             self._update()
