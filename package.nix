@@ -24,7 +24,11 @@ python3Packages.buildPythonApplication {
   version = "0.2.0";
   pyproject = true;
 
-  src = lib.cleanSource ./.;
+  # only what the app is made of, so editing the README doesn't rebuild it
+  src = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [ ./pyproject.toml ./soundboard ./data ./extension ];
+  };
 
   build-system = [ python3Packages.setuptools ];
   dependencies = [ python3Packages.pygobject3 ];

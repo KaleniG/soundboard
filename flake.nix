@@ -1,7 +1,7 @@
 {
   description = "Soundboard: a GNOME soundboard and voice changer that plays into a PipeWire virtual microphone";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
   outputs = { self, nixpkgs }:
     let
@@ -23,6 +23,14 @@
 
       # home-manager: the voice mode popup extension (on by default once imported)
       homeManagerModules.default = import ./nix/hm-module.nix;
+
+      # syntax errors, undefined names, unused imports
+      checks = forAll (pkgs: {
+        pyflakes = pkgs.runCommand "soundboard-pyflakes" { nativeBuildInputs = [ pkgs.python3Packages.pyflakes ]; } ''
+          pyflakes ${./soundboard}
+          touch $out
+        '';
+      });
 
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
