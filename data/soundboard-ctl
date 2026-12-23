@@ -2,9 +2,14 @@
 # Called by the GNOME shortcuts Soundboard sets up. Talks to the running app
 # over D-Bus (starting it in the background first if needed).
 app=io.github.kalenig.Soundboard
+clean() { printf %s "$1" | tr -cd 'a-zA-Z0-9_-'; }
 case "$1" in
-  play) [ -n "$2" ] && exec @gapplication@ action "$app" play "'$(printf %s "$2" | tr -cd 'a-zA-Z0-9_-')'" ;;
+  play) [ -n "$2" ] && exec @gapplication@ action "$app" play "'$(clean "$2")'" ;;
   stop) exec @gapplication@ action "$app" stop-all ;;
+  voice) [ -n "$2" ] && exec @gapplication@ action "$app" voice-mode "'$(clean "$2")'" ;;
+  voice-next) exec @gapplication@ action "$app" voice-next ;;
+  voice-prev) exec @gapplication@ action "$app" voice-prev ;;
+  noise) exec @gapplication@ action "$app" noise-toggle ;;
 esac
-echo "usage: soundboard-ctl play <sound-id> | stop" >&2
+echo "usage: soundboard-ctl play <sound-id> | stop | voice <mode> | voice-next | voice-prev | noise" >&2
 exit 2

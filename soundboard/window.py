@@ -4,6 +4,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from . import APP_ID
 from .dialogs import ShortcutDialog, SoundDialog, ask_name, short_path
+from .voice import available_modes
 
 
 def _drop_target(callback):
@@ -111,6 +112,142 @@ class FolderSection(Gtk.Box):
         return visible
 
 
+class VoiceTile(Gtk.Overlay):
+    def __init__(self, section, mode, shortcut):
+        super().__init__(css_classes=["sound-tile-box"])
+        self.mode = mode
+        self.button = Gtk.Button(css_classes=["card", "sound-tile", "voice-tile"],
+                                 tooltip_text=mode.description)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
+        box.append(Gtk.Label(label=mode.emoji, css_classes=["voice-emoji"]))
+        box.append(Gtk.Label(label=mode.name, ellipsize=Pango.EllipsizeMode.END, max_width_chars=12,
+                             css_classes=["heading"]))
+        if shortcut:
+            box.append(Adw.ShortcutLabel(accelerator=shortcut, halign=Gtk.Align.CENTER,
+                                         css_classes=["tile-shortcut"]))
+        self.button.set_child(box)
+        self.button.connect("clicked", lambda *_: section.app.voice.set_mode(mode.id))
+        self.set_child(self.button)
+
+        menu = Gio.Menu()
+        menu.append("Set Shortcut…", f"win.shortcut-voice::{mode.id}")
+        self.menu_button = Gtk.MenuButton(icon_name="view-more-symbolic", menu_model=menu,
+                                          halign=Gtk.Align.END, valign=Gtk.Align.START,
+                                          tooltip_text="More", css_classes=["flat", "circular", "tile-menu"])
+        self.add_overlay(self.menu_button)
+        right_click = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+        right_click.connect("pressed", lambda *_: self.menu_button.popup())
+        self.button.add_controller(right_click)
+
+    def set_active(self, active):
+        (self.button.add_css_class if active else self.button.remove_css_class)("playing")
+
+
+class VoiceSection(Gtk.Box):
+    """Your microphone: on/off, noise reduction, test, and the voice modes (one at a time)."""
+
+    def __init__(self, app):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        self.app = app
+        self.settings, self.voice = app.settings, app.voice
+        self.tiles = {}
+
+        header = Gtk.Box(spacing=8, css_classes=["voice-bar"])
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+        titles.append(Gtk.Label(label="Voice", xalign=0, css_classes=["title-4"]))
+        self.status = Gtk.Label(xalign=0, wrap=True, css_classes=["dim-label", "caption"])
+        titles.append(self.status)
+        header.append(titles)
+
+        self.noise = Gtk.ToggleButton(valign=Gtk.Align.CENTER,
+                                      tooltip_text="Remove background noise (keyboard, fans, …). "
+                                                   "Works together with any voice mode.")
+        noise_box = Gtk.Box(spacing=6)
+        noise_box.append(Gtk.Image(icon_name="microphone-sensitivity-high-symbolic"))
+        noise_box.append(Gtk.Label(label="Noise Reduction"))
+        self.noise.set_child(noise_box)
+        self.noise.connect("toggled", lambda b: self.settings.set("noise_reduction", b.get_active()))
+        header.append(self.noise)
+
+        self.test = Gtk.ToggleButton(label="Test", valign=Gtk.Align.CENTER,
+                                     tooltip_text="Hear your voice with the effects (use headphones)")
+        self.test.connect("toggled", lambda b: self.voice.set_testing(b.get_active()))
+        header.append(self.test)
+
+        self.enabled = Gtk.Switch(valign=Gtk.Align.CENTER,
+                                  tooltip_text="Send your microphone into the Soundboard Microphone")
+        self.enabled.connect("notify::active", lambda w, _p: self.settings.set("voice_enabled", w.get_active()))
+        header.append(self.enabled)
+        self.append(header)
+
+        self.flow = Gtk.FlowBox(homogeneous=True, selection_mode=Gtk.SelectionMode.NONE,
+                                min_children_per_line=3, max_children_per_line=12,
+                                column_spacing=10, row_spacing=10, valign=Gtk.Align.START,
+                                css_classes=["sound-grid"])
+        self.append(self.flow)
+        self.rebuild()
+
+        self._handlers = [
+            (self.settings, self.settings.connect("changed", self._on_setting)),
+            (self.voice, self.voice.connect("state-changed", lambda *_: self.refresh())),
+            (self.voice.graph, self.voice.graph.connect("changed", lambda *_: self.refresh())),
+        ]
+        self.connect("destroy", self._on_destroy)
+
+    def rebuild(self):
+        while child := self.flow.get_first_child():
+            self.flow.remove(child)
+        shortcuts = self.settings.get("voice_shortcuts")
+        self.tiles = {}
+        for mode in available_modes():
+            tile = VoiceTile(self, mode, shortcuts.get(mode.id))
+            self.tiles[mode.id] = tile
+            self.flow.append(tile)
+            tile.get_parent().set_focusable(False)
+        self.refresh()
+
+    def refresh(self):
+        s, voice, graph = self.settings, self.voice, self.voice.graph
+        enabled = s.get("voice_enabled")
+        self.enabled.set_active(enabled)
+        self.noise.set_active(s.get("noise_reduction"))
+        self.noise.set_visible(voice.noise_available)
+        self.test.set_active(voice.testing)
+        self.test.set_sensitive(enabled)
+        for mode_id, tile in self.tiles.items():
+            tile.set_active(mode_id == voice.mode.id)
+
+        if not enabled:
+            text = "Off: your microphone isn’t sent, only the sounds"
+        elif not graph.ok:
+            text = "Can’t talk to PipeWire (is pactl installed?)"
+        elif not graph.inputs:
+            text = "No microphone found"
+        elif not graph.mic_present:
+            text = "The Soundboard Microphone is missing: enable the NixOS module and restart PipeWire"
+        elif voice.running and graph.listeners:
+            n = graph.listeners
+            text = f"● Live: {n} app{'s' if n != 1 else ''} hearing you"
+            if voice.testing:
+                text += ", and you"
+        elif voice.running:
+            text = "Testing: you hear yourself"
+        else:
+            text = "Ready: starts when Vesktop uses the Soundboard Microphone"
+        self.status.set_label(text)
+
+    def _on_setting(self, _settings, key):
+        if key == "voice_shortcuts":
+            self.rebuild()
+        elif key in ("voice_mode", "voice_enabled", "noise_reduction"):
+            self.refresh()
+
+    def _on_destroy(self, *_):
+        for obj, handler in self._handlers:
+            obj.disconnect(handler)
+        self._handlers = []
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Soundboard", default_width=880, default_height=640,
@@ -163,27 +300,34 @@ class Window(Adw.ApplicationWindow):
                                          GObject.BindingFlags.BIDIRECTIONAL)
 
         # ---- content ------------------------------------------------------
-        self.sections_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=30,
-                                    margin_top=18, margin_bottom=30, margin_start=18, margin_end=18)
-        scrolled = Gtk.ScrolledWindow(child=Adw.Clamp(maximum_size=1100, child=self.sections_box),
-                                      hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        # the voice panel on top, then the sounds (or the empty / no-results page)
+        self.voice_section = VoiceSection(app)
+        self.sections_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=30)
 
         add_button = Gtk.Button(label="Add Sounds…", halign=Gtk.Align.CENTER,
                                 action_name="win.add-sounds", css_classes=["pill", "suggested-action"])
         self.empty_page = Adw.StatusPage(
-            icon_name=APP_ID + "-symbolic", title="No Sounds", child=add_button,
+            icon_name=APP_ID + "-symbolic", title="No Sounds", child=add_button, css_classes=["compact"],
             description="Drop audio files here to add them.\n"
                         "In Vesktop, pick “Soundboard Microphone” as your input device.")
         self.no_results = Adw.StatusPage(icon_name="edit-find-symbolic", title="No Results Found",
-                                         description="Try a different search")
+                                         description="Try a different search", css_classes=["compact"])
 
-        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
-        self.stack.add_named(scrolled, "sounds")
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vhomogeneous=False)
+        self.stack.add_named(self.sections_box, "sounds")
         self.stack.add_named(self.empty_page, "empty")
         self.stack.add_named(self.no_results, "no-results")
-        self.stack.add_controller(_drop_target(lambda files: self.import_files(files, "")))
 
-        self.toasts = Adw.ToastOverlay(child=self.stack)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=30,
+                          margin_top=18, margin_bottom=30, margin_start=18, margin_end=18)
+        content.append(self.voice_section)
+        content.append(Gtk.Separator())
+        content.append(self.stack)
+        scrolled = Gtk.ScrolledWindow(child=Adw.Clamp(maximum_size=1100, child=content),
+                                      hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+        scrolled.add_controller(_drop_target(lambda files: self.import_files(files, "")))
+
+        self.toasts = Adw.ToastOverlay(child=scrolled)
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
         view.add_top_bar(self.search_bar)
@@ -198,6 +342,7 @@ class Window(Adw.ApplicationWindow):
         for name, callback in (
             ("edit-sound", lambda cid: SoundDialog(self, cid).present(self)),
             ("shortcut-sound", self._shortcut_sound),
+            ("shortcut-voice", self._shortcut_voice),
             ("show-sound", self._show_sound),
             ("trash-sound", self.trash_sound),
             ("rename-folder", self._rename_folder),
@@ -213,6 +358,7 @@ class Window(Adw.ApplicationWindow):
             (self.player, self.player.connect("started", self._on_started)),
             (self.player, self.player.connect("stopped", self._on_stopped)),
             (self.player, self.player.connect("error", self._on_error)),
+            (app.voice, app.voice.connect("error", self._on_voice_error)),
             (self.settings, self.settings.connect("changed", self._on_setting)),
         ]
         self.connect("destroy", self._on_destroy)
@@ -384,14 +530,24 @@ class Window(Adw.ApplicationWindow):
             return
 
         def done(accel):
-            previous = self.library.set_shortcut(clip_id, accel)
-            if accel and accel == self.settings.get("stop_shortcut"):
-                self.settings.set("stop_shortcut", "")
-                previous = "Stop All Sounds"
-            if previous:
+            if previous := self.app.set_sound_shortcut(clip_id, accel):
                 self.toast(f"Shortcut moved from “{previous}”")
 
         ShortcutDialog(self.app, clip.name, done).present(self)
+
+    def _shortcut_voice(self, mode_id):
+        tile = self.voice_section.tiles.get(mode_id)
+        if not tile:
+            return
+
+        def done(accel):
+            if previous := self.app.set_voice_shortcut(mode_id, accel):
+                self.toast(f"Shortcut moved from “{previous}”")
+
+        ShortcutDialog(self.app, f"{tile.mode.name} Voice", done).present(self)
+
+    def _on_voice_error(self, _voice, message):
+        self.toast(f"Microphone problem: {message}")
 
     def _show_sound(self, clip_id):
         clip = self.library.get(clip_id)

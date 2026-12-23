@@ -13,6 +13,8 @@ import subprocess
 
 from gi.repository import Gio, GLib
 
+from .voice import MODES
+
 MEDIA_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
 DIR = "/org/gnome/settings-daemon/plugins/media-keys/"
 SUBDIR = DIR + "custom-keybindings/"
@@ -51,9 +53,20 @@ class Keybindings:
         for clip in self.app.library.clips.values():
             if clip.shortcut:
                 wanted[clip.id] = (f"Soundboard: {clip.name}", clip.shortcut, f"soundboard-ctl play {clip.id}")
-        stop = self.app.settings.get("stop_shortcut")
-        if stop:
-            wanted["stop"] = ("Soundboard: Stop All Sounds", stop, "soundboard-ctl stop")
+        settings = self.app.settings
+        for key, name, command in (
+            ("stop_shortcut", "Stop All Sounds", "stop"),
+            ("voice_next_shortcut", "Next Voice Mode", "voice-next"),
+            ("voice_prev_shortcut", "Previous Voice Mode", "voice-prev"),
+            ("noise_shortcut", "Toggle Noise Reduction", "noise"),
+        ):
+            if settings.get(key):
+                wanted[command] = (f"Soundboard: {name}", settings.get(key), f"soundboard-ctl {command}")
+        for mode in MODES:
+            accel = settings.get("voice_shortcuts").get(mode.id)
+            if accel and mode.available:
+                wanted[f"voice-{mode.id}"] = (f"Soundboard: {mode.name} Voice", accel,
+                                              f"soundboard-ctl voice {mode.id}")
         self._apply(wanted)
 
     def _apply(self, wanted):

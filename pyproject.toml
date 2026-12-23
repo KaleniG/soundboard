@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "soundboard"
-version = "0.1.0"
-description = "A simple GNOME soundboard that plays sounds into a PipeWire virtual microphone"
+version = "0.2.0"
+description = "A GNOME soundboard and voice changer that plays into a PipeWire virtual microphone"
 requires-python = ">=3.11"
 dependencies = ["PyGObject"]
 

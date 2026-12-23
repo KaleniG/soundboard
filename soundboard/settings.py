@@ -18,8 +18,20 @@ DEFAULTS = {
     "mic_volume": 1.0,
     "overlap": True,          # several sounds at once
     "background": True,       # keep running (and shortcuts working) when closed
-    "autostart": False,
+    "autostart": True,        # your voice only reaches the Soundboard Microphone while we run
     "stop_shortcut": "",
+    # ---- voice ----
+    "voice_enabled": True,    # send your microphone into the Soundboard Microphone
+    "voice_input": "",        # PipeWire source name; empty: the default input
+    "voice_volume": 1.0,
+    "voice_mode": "normal",   # one voice mode at a time, see voice.MODES
+    "noise_reduction": False,  # RNNoise, on top of any mode
+    "noise_threshold": 50,    # RNNoise voice detection threshold (%): below it is silence
+    "voice_osd": True,        # popup when the mode changes
+    "voice_shortcuts": {},    # mode id -> accelerator
+    "voice_next_shortcut": "",
+    "voice_prev_shortcut": "",
+    "noise_shortcut": "",
 }
 
 
@@ -43,12 +55,13 @@ class Settings(GObject.Object):
             pass
 
     def get(self, key):
-        return self._data[key]
+        value = self._data[key]
+        return dict(value) if isinstance(value, dict) else value
 
     def set(self, key, value):
         if self._data.get(key) == value:
             return
-        self._data[key] = value
+        self._data[key] = dict(value) if isinstance(value, dict) else value
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp = PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:

@@ -1,5 +1,5 @@
 {
-  description = "Soundboard: a simple GNOME soundboard that plays into a PipeWire virtual microphone";
+  description = "Soundboard: a GNOME soundboard and voice changer that plays into a PipeWire virtual microphone";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -20,6 +20,9 @@
 
       # programs.soundboard.enable = true;  → the app + the Soundboard Microphone
       nixosModules.default = import ./nix/module.nix;
+
+      # home-manager: the voice mode popup extension (on by default once imported)
+      homeManagerModules.default = import ./nix/hm-module.nix;
 
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {

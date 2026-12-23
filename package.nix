@@ -9,11 +9,19 @@
   dconf,
   gst_all_1,
   gnome-settings-daemon,
+  pulseaudio,
+  rnnoise-plugin,
+  ladspaPlugins,
+  x42-plugins,
 }:
+
+let
+  extensionUuid = "soundboard-osd@kalenig.github.io";
+in
 
 python3Packages.buildPythonApplication {
   pname = "soundboard";
-  version = "0.1.0";
+  version = "0.2.0";
   pyproject = true;
 
   src = lib.cleanSource ./.;
@@ -35,10 +43,15 @@ python3Packages.buildPythonApplication {
     gst-libav # aac/m4a, wma, ...
   ]);
 
-  # one wrapper: python's, with the GApps environment and dconf (for the shortcuts)
+  # one wrapper: python's, with the GApps environment, dconf (for the shortcuts),
+  # pactl (to see when the Soundboard Microphone is in use) and the voice effect plugins:
+  # RNNoise and swh (LADSPA), x42 Autotune (LV2), used through GStreamer.
   dontWrapGApps = true;
   preFixup = ''
-    makeWrapperArgs+=("''${gappsWrapperArgs[@]}" --prefix PATH : ${lib.makeBinPath [ dconf ]})
+    makeWrapperArgs+=("''${gappsWrapperArgs[@]}"
+      --prefix PATH : ${lib.makeBinPath [ dconf pulseaudio ]}
+      --prefix LADSPA_PATH : ${lib.makeSearchPath "lib/ladspa" [ rnnoise-plugin ladspaPlugins ]}
+      --prefix LV2_PATH : ${lib.makeSearchPath "lib/lv2" [ x42-plugins ]})
   '';
 
   postInstall = ''
@@ -47,12 +60,15 @@ python3Packages.buildPythonApplication {
     install -Dm644 data/icons/io.github.kalenig.Soundboard-symbolic.svg -t $out/share/icons/hicolor/symbolic/apps
     install -Dm644 data/io.github.kalenig.Soundboard.service -t $out/share/dbus-1/services
     substituteInPlace $out/share/dbus-1/services/io.github.kalenig.Soundboard.service --replace-fail @out@ $out
+    install -Dm644 extension/metadata.json extension/extension.js -t $out/share/gnome-shell/extensions/${extensionUuid}
     install -Dm755 data/soundboard-ctl -t $out/bin
     substituteInPlace $out/bin/soundboard-ctl --replace-fail @gapplication@ ${lib.getBin glib}/bin/gapplication
   '';
 
+  passthru = { inherit extensionUuid; };
+
   meta = {
-    description = "Simple GNOME soundboard that plays sounds into a PipeWire virtual microphone";
+    description = "GNOME soundboard and voice changer for a PipeWire virtual microphone";
     mainProgram = "soundboard";
     license = lib.licenses.mit;
     platforms = lib.platforms.linux;

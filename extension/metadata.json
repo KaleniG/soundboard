@@ -1,0 +1,7 @@
+{
+  "uuid": "soundboard-osd@kalenig.github.io",
+  "name": "Soundboard OSD",
+  "description": "Shows Soundboard's voice mode changes in GNOME's on-screen display, the same popup as the volume keys.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "url": "https://github.com/KaleniG/soundboard"
+}

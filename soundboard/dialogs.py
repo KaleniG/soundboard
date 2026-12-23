@@ -2,6 +2,8 @@ import os
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+SHORTCUT_KEYS = ("stop_shortcut", "voice_next_shortcut", "voice_prev_shortcut", "noise_shortcut")
+
 MODIFIER_KEYS = {
     Gdk.KEY_Shift_L, Gdk.KEY_Shift_R, Gdk.KEY_Control_L, Gdk.KEY_Control_R,
     Gdk.KEY_Alt_L, Gdk.KEY_Alt_R, Gdk.KEY_Meta_L, Gdk.KEY_Meta_R,
@@ -162,12 +164,8 @@ class SoundDialog(Adw.Dialog):
         group.add(self.name_row)
 
         def set_shortcut(accel):
-            previous = library.set_shortcut(clip_id, accel)
-            if previous:
+            if previous := window.app.set_sound_shortcut(clip_id, accel):
                 window.toast(f"Shortcut moved from “{previous}”")
-            elif accel and accel == window.settings.get("stop_shortcut"):
-                window.settings.set("stop_shortcut", "")
-                window.toast("Shortcut moved from “Stop All Sounds”")
 
         self.shortcut_row = ShortcutRow(
             window.app, "Shortcut", "Plays the sound from anywhere, even in games",
@@ -258,20 +256,56 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(playback)
 
         # ---- shortcuts ----------------------------------------------------
+        # ---- voice --------------------------------------------------------
+        voice = Adw.PreferencesGroup(
+            title="Voice",
+            description="Your microphone goes through Soundboard so voice modes can change it. "
+                        "It is only opened while an app records the Soundboard Microphone, or while "
+                        "you test your voice.")
+        self.input_row = Adw.ComboRow(title="Microphone")
+        self.input_row.connect("notify::selected", self._on_input_selected)
+        voice.add(self.input_row)
+        self._fill_inputs()
+
+        voice_volume = Adw.ActionRow(title="Voice Volume", subtitle="How loud others hear you")
+        voice_volume.add_suffix(volume_scale(s.get("voice_volume"), 2.0,
+                                             lambda v: s.set("voice_volume", v), mark=True))
+        voice.add(voice_volume)
+
+        if app.voice.noise_available:
+            strength = Adw.SpinRow.new_with_range(0, 95, 5)
+            strength.set_title("Noise Reduction Strength")
+            strength.set_subtitle("Higher also mutes quiet speech. 50 suits most rooms")
+            strength.set_value(s.get("noise_threshold"))
+            strength.connect("notify::value", lambda r, _p: s.set("noise_threshold", int(r.get_value())))
+            voice.add(strength)
+
+        osd = Adw.SwitchRow(title="Show Voice Mode Popup",
+                            subtitle="A small popup when the voice mode or noise reduction changes",
+                            active=s.get("voice_osd"))
+        osd.connect("notify::active", lambda r, _p: s.set("voice_osd", r.get_active()))
+        voice.add(osd)
+        page.add(voice)
+
         shortcuts = Adw.PreferencesGroup(
             title="Shortcuts",
-            description="Set a sound’s shortcut from its menu. Shortcuts work everywhere while "
+            description="Set a sound’s or voice mode’s shortcut from its menu. Shortcuts work everywhere while "
                         "Soundboard is open or in the background, and are listed in "
                         "Settings ▸ Keyboard ▸ Custom Shortcuts.")
         if not app.keybindings.available:
             shortcuts.set_description("GNOME’s keyboard settings were not found, so shortcuts are unavailable.")
 
-        def set_stop(accel):
-            app.library.clear_shortcut_everywhere(accel)
-            s.set("stop_shortcut", accel)
-
-        shortcuts.add(ShortcutRow(app, "Stop All Sounds", None, "Stop All Sounds",
-                                  lambda: s.get("stop_shortcut"), set_stop))
+        self.shortcut_rows = []
+        for key, title, subtitle in (
+            ("stop_shortcut", "Stop All Sounds", None),
+            ("voice_next_shortcut", "Next Voice Mode", "For example Super+Alt+Right"),
+            ("voice_prev_shortcut", "Previous Voice Mode", "For example Super+Alt+Left"),
+            ("noise_shortcut", "Toggle Noise Reduction", None),
+        ):
+            row = ShortcutRow(app, title, subtitle, title, lambda k=key: s.get(k),
+                              lambda accel, k=key: self._set_shortcut(k, accel))
+            self.shortcut_rows.append(row)
+            shortcuts.add(row)
         page.add(shortcuts)
 
         # ---- background ---------------------------------------------------
@@ -291,19 +325,49 @@ class PreferencesDialog(Adw.PreferencesDialog):
         page.add(Adw.PreferencesGroup(
             title="Voice Chat",
             description="In Vesktop, open Settings ▸ Voice &amp; Video and choose "
-                        "<b>Soundboard Microphone</b> as the input device. It carries your voice "
-                        "(with Easy Effects applied while it runs) mixed with the sounds.\n\n"
-                        "Set Noise Suppression to None and turn off Echo Cancellation there, "
-                        "or Vesktop filters the sounds out. Use Easy Effects for noise "
-                        "reduction instead."))
+                        "<b>Soundboard Microphone</b> as the input device. It carries your voice, "
+                        "with the voice mode applied, mixed with the sounds.\n\n"
+                        "There, set Noise Suppression to <b>None</b> and turn off "
+                        "<b>Echo Cancellation</b> and <b>Automatic Gain Control</b>, or Vesktop "
+                        "filters out the sounds and the effects. Use Soundboard’s Noise Reduction "
+                        "instead."))
 
         self.add(page)
-        self._handler = s.connect("changed", self._on_setting)
-        self.connect("closed", lambda *_: s.disconnect(self._handler))
+        self._handlers = [(s, s.connect("changed", self._on_setting)),
+                          (app.voice.graph, app.voice.graph.connect("changed", lambda *_: self._fill_inputs()))]
+        self.connect("closed", lambda *_: [obj.disconnect(h) for obj, h in self._handlers])
+
+    def _set_shortcut(self, key, accel):
+        if previous := self.app.set_setting_shortcut(key, accel):
+            self.add_toast(Adw.Toast(title=GLib.markup_escape_text(f"Shortcut moved from “{previous}”")))
+
+    def _fill_inputs(self):
+        graph = self.app.voice.graph
+        self._inputs = [""] + [name for name, _ in graph.inputs]
+        default = dict(graph.inputs).get(graph.default_input)
+        labels = [f"Default ({default})" if default else "Default"] + [d for _, d in graph.inputs]
+        wanted = self.app.settings.get("voice_input")
+        if wanted and wanted not in self._inputs:  # unplugged: keep showing it
+            self._inputs.append(wanted)
+            labels.append(f"{wanted} (not connected)")
+        self._filling = True
+        self.input_row.set_model(Gtk.StringList.new(labels))
+        self.input_row.set_selected(self._inputs.index(wanted))
+        self._filling = False
+
+    def _on_input_selected(self, row, _pspec):
+        if getattr(self, "_filling", False):
+            return
+        index = row.get_selected()
+        if 0 <= index < len(self._inputs):
+            self.app.settings.set("voice_input", self._inputs[index])
 
     def _on_setting(self, _s, key):
         if key == "library":
             self.folder_row.set_title(short_path(self.app.settings.library_path))
+        elif key in SHORTCUT_KEYS:
+            for row in self.shortcut_rows:
+                row.refresh()
 
     def _choose_folder(self, *_):
         dialog = Gtk.FileDialog(title="Choose Sound Folder",

@@ -1,14 +1,31 @@
 # Soundboard
 
-A simple GTK4 + libadwaita soundboard for GNOME. It plays sounds into a PipeWire
-virtual microphone, **Soundboard Microphone**, which carries your voice mixed
-with the sounds. Pick it as the input device in Vesktop, Discord, OBS or any
-other app.
+A GTK4 + libadwaita soundboard and voice changer for GNOME. It puts your
+microphone, with an optional voice effect, and the sounds you play into a PipeWire
+virtual microphone, **Soundboard Microphone**. Pick it as the input device in
+Vesktop, Discord, OBS or any other app.
 
 Because the UI is built only from stock libadwaita widgets and its CSS variables,
 it follows your accent colour, light/dark style and text scaling.
 
 ## Features
+
+### Voice
+
+- **Voice modes**, one at a time: Normal, Reverb, Low Voice, Autotune, Chipmunk,
+  Robot, Demon, Radio, Echo Cave, Alien, 8-Bit and Underwater
+- **Noise Reduction** (RNNoise) on top of any mode, with adjustable strength
+- A **global shortcut** for each mode, plus Next / Previous Voice Mode
+  (e.g. Super+Alt+Right / Left) and Toggle Noise Reduction
+- A **popup** that fades out when the mode changes: GNOME's own on-screen display
+  (the volume-key popup) through the bundled *Soundboard OSD* Shell extension,
+  or a short notification without it
+- **Test** button to hear your voice with the effect (use headphones)
+- Choose the microphone, and the voice volume, in Preferences
+- The microphone is only opened while an app records the Soundboard Microphone
+  (e.g. you are in a call), so the mic indicator stays off otherwise
+
+### Sounds
 
 - A grid of sound buttons: click to play, click again to stop
 - **Folders as groups**: every folder inside the sound folder is its own group
@@ -31,26 +48,29 @@ folder, so they travel with it.
 
 ## How the audio is wired
 
-    your mic ──► Easy Effects (if running) ──┐
-                                             ├──► "Soundboard" sink ──► Soundboard Microphone
-    Soundboard app (sounds) ─────────────────┘
+    your mic ──► Soundboard (noise reduction ─► voice mode) ──┐
+                                                              ├──► "Soundboard" sink ──► Soundboard Microphone
+                 Soundboard (sounds) ─────────────────────────┘
 
-The NixOS module sets this up in PipeWire. Your voice comes from Easy Effects'
-processed microphone while it runs, and from the default input otherwise. All
-links are passive: nothing runs, not even the real mic, until an app records
-from the Soundboard Microphone. Easy Effects leaves the soundboard's streams
-alone, even with "process all inputs/outputs" on.
+The NixOS module creates the sink and the Soundboard Microphone in PipeWire; the
+app does the rest with GStreamer (RNNoise and swh LADSPA plugins, x42 Autotune
+LV2). It watches PipeWire with `pactl subscribe` and opens your microphone only
+while something records from the Soundboard Microphone.
+
+Your voice only reaches the Soundboard Microphone while Soundboard runs, so
+**Start at Login** is on by default (it starts hidden, in the background).
 
 ### Voice chat settings
 
 In Vesktop/Discord (Settings ▸ Voice & Video):
 
 - Input Device: **Soundboard Microphone**
-- Noise Suppression: **None**, and turn **Echo Cancellation off**. Otherwise
-  they filter the sounds out. Use Easy Effects for noise reduction instead.
+- Noise Suppression: **None**, and turn **Echo Cancellation** and **Automatic
+  Gain Control off**. Otherwise they filter out the sounds and the effects.
+  Use Soundboard’s Noise Reduction instead.
 
-Don't set the Soundboard Microphone as the system default input: the voice
-loopback falls back to the default input, so it would feed into itself.
+Soundboard never records the Soundboard Microphone itself, so it is safe even as
+the system default input, but you would hear your effects in every app.
 
 ## Use on NixOS
 
@@ -65,8 +85,11 @@ inputs.soundboard = {
 { inputs, ... }: {
   imports = [ inputs.soundboard.nixosModules.default ];
   programs.soundboard.enable = true;
-  # programs.soundboard.voiceSource = "easyeffects_source";  # the default
 }
+
+# home-manager (for the voice mode popup): importing it turns the extension on
+home-manager.sharedModules = [ inputs.soundboard.homeManagerModules.default ];
+# programs.soundboard.osd = false;  # to leave it off
 ```
 
 After switching, restart PipeWire (`systemctl --user restart pipewire wireplumber`)
@@ -81,8 +104,9 @@ Global shortcuts need GNOME.
     nix develop                  # shell with GTK, libadwaita, PyGObject, GStreamer
     python -m soundboard.main
 
-`soundboard-ctl play <sound-id>` and `soundboard-ctl stop` control a running
-instance (this is what the shortcuts call). The app is D-Bus activatable, so
+`soundboard-ctl play <sound-id>`, `stop`, `voice <mode>`, `voice-next`,
+`voice-prev` and `noise` control a running instance (this is what the shortcuts
+call). The app is D-Bus activatable, so
 they also start it in the background when it isn't running.
 
 ## License

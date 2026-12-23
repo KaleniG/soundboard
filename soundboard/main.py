@@ -11,8 +11,10 @@ from . import APP_ID, __version__  # noqa: E402
 from .dialogs import PreferencesDialog  # noqa: E402
 from .keybindings import Keybindings  # noqa: E402
 from .library import Library  # noqa: E402
+from .osd import Osd  # noqa: E402
 from .player import Player  # noqa: E402
 from .settings import Settings, apply_autostart  # noqa: E402
+from .voice import MODES_BY_ID, VoiceEngine  # noqa: E402
 from .window import Window  # noqa: E402
 
 # Only libadwaita's colour variables, so it follows the accent colour and dark style.
@@ -59,6 +61,17 @@ flowbox.sound-grid > flowboxchild {
 .folder-section:drop(active) {
   border-radius: 14px;
 }
+.voice-tile {
+  min-height: 72px;
+  min-width: 112px;
+  padding: 10px 12px;
+}
+.voice-emoji {
+  font-size: 22px;
+}
+.voice-bar {
+  padding: 6px 4px;
+}
 """
 
 
@@ -78,13 +91,21 @@ class Application(Adw.Application):
         self.settings = Settings()
         self.library = Library(self.settings.library_path)
         self.player = Player(self.settings)
+        self.voice = VoiceEngine(self.settings)
+        self.osd = Osd()
         self.keybindings = Keybindings(self)
 
-        play = Gio.SimpleAction.new("play", GLib.VariantType.new("s"))
-        play.connect("activate", self._play)
-        self.add_action(play)
+        for name, callback in (("play", self._play),
+                               ("voice-mode", lambda _a, p: self.voice.set_mode(p.get_string()))):
+            action = Gio.SimpleAction.new(name, GLib.VariantType.new("s"))
+            action.connect("activate", callback)
+            self.add_action(action)
         for name, callback, accels in (
             ("stop-all", lambda *_: self.player.stop_all(), []),
+            ("voice-next", lambda *_: self.voice.step_mode(1), []),
+            ("voice-prev", lambda *_: self.voice.step_mode(-1), []),
+            ("noise-toggle", lambda *_: self.settings.set(
+                "noise_reduction", not self.settings.get("noise_reduction")), []),
             ("preferences", self._preferences, ["<Control>comma"]),
             ("about", self._about, []),
             ("quit", lambda *_: self.quit(), ["<Control>q"]),
@@ -101,6 +122,8 @@ class Application(Adw.Application):
         # keep the app alive while a sound plays, even with no window
         self.player.connect("started", lambda *_: self.hold())
         self.player.connect("stopped", lambda *_: self.release())
+        self._voice_hold = False
+        self.voice.connect("state-changed", self._on_voice_state)
         self.library.connect("changed", lambda *_: self.keybindings.sync())
         self.settings.connect("changed", self._on_setting)
 
@@ -115,6 +138,7 @@ class Application(Adw.Application):
 
     def do_shutdown(self):
         self.player.stop_all()
+        self.voice.shutdown()
         Adw.Application.do_shutdown(self)
 
     def _play(self, _action, param):
@@ -127,10 +151,85 @@ class Application(Adw.Application):
             self.library.set_root(self.settings.library_path)
         elif key == "background":
             self._update_background()
-        elif key == "stop_shortcut":
+        elif key in ("stop_shortcut", "voice_shortcuts", "voice_next_shortcut",
+                     "voice_prev_shortcut", "noise_shortcut"):
             self.keybindings.sync()
         elif key == "autostart":
             apply_autostart(self.settings.get(key))
+        elif key == "voice_mode":
+            mode = self.voice.mode
+            self.show_osd(f"{mode.emoji}  {mode.name}")
+        elif key == "noise_reduction":
+            on = self.settings.get(key)
+            self.show_osd("Noise Reduction " + ("On" if on else "Off"),
+                          "microphone-sensitivity-high-symbolic" if on else "microphone-sensitivity-muted-symbolic")
+
+    def show_osd(self, label, icon="audio-input-microphone-symbolic"):
+        if self.settings.get("voice_osd"):
+            self.osd.show(label, icon)
+
+    def _on_voice_state(self, *_):
+        # keep running while your voice goes through us, even with no window
+        if self.voice.running != self._voice_hold:
+            self._voice_hold = self.voice.running
+            (self.hold if self._voice_hold else self.release)()
+
+    # ---- shortcuts ---------------------------------------------------------
+    SHORTCUT_SETTINGS = {
+        "stop_shortcut": "Stop All Sounds",
+        "voice_next_shortcut": "Next Voice Mode",
+        "voice_prev_shortcut": "Previous Voice Mode",
+        "noise_shortcut": "Toggle Noise Reduction",
+    }
+
+    def claim_shortcut(self, accel):
+        """Takes accel away from whatever has it. Returns that thing's name, if any."""
+        if not accel:
+            return None
+        previous = None
+        for clip in self.library.clips.values():
+            if clip.shortcut == accel:
+                previous = clip.name
+        self.library.clear_shortcut_everywhere(accel)
+        for key, name in self.SHORTCUT_SETTINGS.items():
+            if self.settings.get(key) == accel:
+                self.settings.set(key, "")
+                previous = name
+        shortcuts = self.settings.get("voice_shortcuts")
+        for mode_id, value in list(shortcuts.items()):
+            if value == accel:
+                del shortcuts[mode_id]
+                mode = MODES_BY_ID.get(mode_id)
+                previous = f"{mode.name} Voice" if mode else previous
+        self.settings.set("voice_shortcuts", shortcuts)
+        return previous
+
+    def set_voice_shortcut(self, mode_id, accel):
+        if self.settings.get("voice_shortcuts").get(mode_id, "") == accel:
+            return None
+        previous = self.claim_shortcut(accel)
+        shortcuts = self.settings.get("voice_shortcuts")
+        if accel:
+            shortcuts[mode_id] = accel
+        else:
+            shortcuts.pop(mode_id, None)
+        self.settings.set("voice_shortcuts", shortcuts)
+        return previous
+
+    def set_setting_shortcut(self, key, accel):
+        if self.settings.get(key) == accel:
+            return None
+        previous = self.claim_shortcut(accel)
+        self.settings.set(key, accel)
+        return previous
+
+    def set_sound_shortcut(self, clip_id, accel):
+        clip = self.library.get(clip_id)
+        if not clip or clip.shortcut == accel:
+            return None
+        previous = self.claim_shortcut(accel)
+        self.library.set_shortcut(clip_id, accel)
+        return previous
 
     def _update_background(self):
         wanted = self.settings.get("background")
